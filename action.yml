@@ -10,8 +10,9 @@ inputs:
     description: 'Legacy mode only: Notion internal integration token'
     default: ''
   github_token:
-    required: true
+    required: false
     description: 'GitHub token (e.g. secrets.GITHUB_TOKEN) for API access in the payload'
+    default: ''
   gemini_api_key:
     required: false
     description: 'Legacy mode only: Google Gemini API key for AI operations'
@@ -33,7 +34,7 @@ inputs:
     default: ''
   ddc_base_url:
     description: 'Legacy mode only: DDC compute base URL'
-    default: 'https://compute-1.devnet.ddc-dragon.com'
+    default: ''
   sender_mode:
     required: false
     description: 'auto uses the central sender when configured, otherwise legacy. Use central or legacy to force one path.'

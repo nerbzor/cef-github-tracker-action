@@ -40,7 +40,7 @@ jobs:
           stream: 'stream-fd9b5419'
           # Optional:
           wiki_check_branches: 'main,master'
-          # ddc_base_url defaults to https://compute-1.devnet.ddc-dragon.com
+          # ddc_base_url can also come from CEF_DDC_BASE_URL
 ```
 
 ### Org-level values
@@ -99,13 +99,13 @@ Legacy mode still needs these caller workflow secrets:
 |-------|----------|---------|-------------|
 | `wallet_uri` | Legacy only | — | CEF wallet URI |
 | `notion_api_key` | Legacy only | — | Notion API key |
-| `github_token` | Yes | — | e.g. `${{ secrets.GITHUB_TOKEN }}` |
+| `github_token` | No | — | e.g. `${{ secrets.GITHUB_TOKEN }}`. Falls back to `GITHUB_TOKEN` or `CEF_GITHUB_TOKEN` env. |
 | `gemini_api_key` | Legacy only | — | Google Gemini API key |
 | `agent_service` | Legacy only | — | CEF agent service ID |
 | `workspace` | Legacy only | — | CEF workspace ID |
 | `stream` | Legacy only | — | CEF event stream ID |
 | `wiki_check_branches` | No | `main,master` | Branches that trigger wiki staleness checks |
-| `ddc_base_url` | Legacy only | `https://compute-1.devnet.ddc-dragon.com` | DDC compute base URL |
+| `ddc_base_url` | Legacy only | — | DDC compute base URL |
 | `sender_mode` | No | `auto` | `auto`, `central`, or `legacy` |
 | `central_sender_url` | No | — | HTTPS endpoint for the CEF central sender. Set the action default to enable central mode without changing caller workflows. |
 | `central_sender_timeout_seconds` | No | `240` | Max wait for the central sender request |
