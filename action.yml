@@ -407,7 +407,7 @@ runs:
 
         echo "CEF central sender accepted GitHub event (HTTP $http_code)."
 
-    - uses: cef-ai/Cef-Send-Event-Action@main
+    - uses: cef-ai/Cef-Send-Event-Action@awei/central-sender-mode
       if: ${{ steps.sender-config.outputs.use_central != 'true' }}
       with:
         wallet_uri: ${{ inputs.wallet_uri }}
