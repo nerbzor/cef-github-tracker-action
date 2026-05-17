@@ -11,6 +11,8 @@ The action has two sender paths:
 
 With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the action keeps using the legacy sender. To switch deployed workflows without editing their YAML, release this action with the `central_sender_url` input default set to the central sender endpoint.
 
+Inputs take precedence, but the action also reads inherited environment variables. That lets a consuming org define organization-level secrets/variables once, then map them into the job or workflow `env`.
+
 Create `.github/workflows/cef-github-tracker.yaml` in your repo:
 
 ```yaml
@@ -40,6 +42,33 @@ jobs:
           wiki_check_branches: 'main,master'
           # ddc_base_url defaults to https://compute-1.devnet.ddc-dragon.com
 ```
+
+### Org-level values
+
+For a consuming org, define org-level secrets/variables and expose them to the job:
+
+GitHub configuration variables are available through the `vars` context, not automatically as shell environment variables, so the workflow maps them under `env`.
+
+```yaml
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    env:
+      WALLET_URI: ${{ secrets.WALLET_URI }}
+      NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CEF_DDC_BASE_URL: ${{ vars.CEF_DDC_BASE_URL }}
+      CEF_GAR_URL: ${{ vars.CEF_GAR_URL }}
+      CEF_AGENT_SERVICE: ${{ vars.CEF_AGENT_SERVICE }}
+      CEF_WORKSPACE: ${{ vars.CEF_WORKSPACE }}
+      CEF_STREAM: ${{ vars.CEF_STREAM }}
+    steps:
+      - uses: cef-ai/cef-github-tracker-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The action also accepts `CEF_*` aliases for secrets: `CEF_WALLET_URI`, `CEF_NOTION_API_KEY`, `CEF_GEMINI_API_KEY`, and `CEF_GITHUB_TOKEN`.
 
 ## Central sender rollout
 
@@ -80,6 +109,19 @@ Legacy mode still needs these caller workflow secrets:
 | `sender_mode` | No | `auto` | `auto`, `central`, or `legacy` |
 | `central_sender_url` | No | — | HTTPS endpoint for the CEF central sender. Set the action default to enable central mode without changing caller workflows. |
 | `central_sender_timeout_seconds` | No | `240` | Max wait for the central sender request |
+
+## Environment fallbacks
+
+| Env name | Purpose |
+|----------|---------|
+| `WALLET_URI` or `CEF_WALLET_URI` | Legacy SDK signer secret, consumed by `Cef-Send-Event-Action` |
+| `NOTION_API_KEY` or `CEF_NOTION_API_KEY` | Notion token included in legacy payloads |
+| `GEMINI_API_KEY` or `CEF_GEMINI_API_KEY` | Gemini token included in legacy payloads |
+| `GITHUB_TOKEN` or `CEF_GITHUB_TOKEN` | GitHub token if not passed as `github_token` |
+| `CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES` | Default wiki-check branches |
+| `CEF_GITHUB_TRACKER_SENDER_MODE` | `auto`, `central`, or `legacy` |
+| `CEF_GITHUB_TRACKER_CENTRAL_SENDER_URL` | Central sender endpoint |
+| `CEF_GITHUB_TRACKER_CENTRAL_SENDER_TIMEOUT_SECONDS` | Central sender timeout |
 
 ## Pinning a version
 

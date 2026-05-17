@@ -30,7 +30,7 @@ inputs:
     default: ''
   wiki_check_branches:
     description: 'Comma-separated branches that trigger wiki staleness checks'
-    default: 'main,master'
+    default: ''
   ddc_base_url:
     description: 'Legacy mode only: DDC compute base URL'
     default: 'https://compute-1.devnet.ddc-dragon.com'
@@ -45,7 +45,7 @@ inputs:
   central_sender_timeout_seconds:
     required: false
     description: 'Maximum time to wait for the central sender HTTP request.'
-    default: '240'
+    default: ''
 runs:
   using: 'composite'
   steps:
@@ -57,8 +57,12 @@ runs:
       run: |
         set -euo pipefail
 
-        mode="$(printf '%s' "${INPUT_SENDER_MODE:-auto}" | tr '[:upper:]' '[:lower:]')"
+        mode="${INPUT_SENDER_MODE:-${CEF_GITHUB_TRACKER_SENDER_MODE:-${CEF_SENDER_MODE:-auto}}}"
+        mode="$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
         central_sender_url="${INPUT_CENTRAL_SENDER_URL:-}"
+        if [ -z "$central_sender_url" ]; then
+          central_sender_url="${CEF_GITHUB_TRACKER_CENTRAL_SENDER_URL:-${CEF_CENTRAL_SENDER_URL:-}}"
+        fi
 
         case "$mode" in
           auto)
@@ -89,22 +93,27 @@ runs:
 
     - id: payload
       env:
-        NOTION_API_KEY: ${{ inputs.notion_api_key }}
-        GITHUB_TOKEN: ${{ inputs.github_token }}
-        GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
-        WIKI_CHECK_BRANCHES: ${{ inputs.wiki_check_branches }}
+        INPUT_NOTION_API_KEY: ${{ inputs.notion_api_key }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
+        INPUT_GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
+        INPUT_WIKI_CHECK_BRANCHES: ${{ inputs.wiki_check_branches }}
         USE_CENTRAL_SENDER: ${{ steps.sender-config.outputs.use_central }}
       shell: bash
       run: |
         set -e
+        notion_api_key="${INPUT_NOTION_API_KEY:-${CEF_NOTION_API_KEY:-${NOTION_API_KEY:-}}}"
+        github_token="${INPUT_GITHUB_TOKEN:-${GITHUB_TOKEN:-${CEF_GITHUB_TOKEN:-}}}"
+        gemini_api_key="${INPUT_GEMINI_API_KEY:-${CEF_GEMINI_API_KEY:-${GEMINI_API_KEY:-}}}"
+        wiki_check_branches="${INPUT_WIKI_CHECK_BRANCHES:-${CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES:-main,master}}"
+
         case "${{ github.event_name }}" in
           pull_request)
             jq -n \
               --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$NOTION_API_KEY" \
-              --arg token "$GITHUB_TOKEN" \
-              --arg gemini "$GEMINI_API_KEY" \
-              --arg wiki_branches "$WIKI_CHECK_BRANCHES" \
+              --arg notion "$notion_api_key" \
+              --arg token "$github_token" \
+              --arg gemini "$gemini_api_key" \
+              --arg wiki_branches "$wiki_check_branches" \
               '{
                 event_type: "GITHUB_ACTION_PR_EVENT",
                 action: $e.action,
@@ -131,10 +140,10 @@ runs:
           pull_request_review)
             jq -n \
               --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$NOTION_API_KEY" \
-              --arg token "$GITHUB_TOKEN" \
-              --arg gemini "$GEMINI_API_KEY" \
-              --arg wiki_branches "$WIKI_CHECK_BRANCHES" \
+              --arg notion "$notion_api_key" \
+              --arg token "$github_token" \
+              --arg gemini "$gemini_api_key" \
+              --arg wiki_branches "$wiki_check_branches" \
               '{
                 event_type: "GITHUB_ACTION_PR_EVENT",
                 action: (
@@ -167,10 +176,10 @@ runs:
           push)
             jq -n \
               --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$NOTION_API_KEY" \
-              --arg token "$GITHUB_TOKEN" \
-              --arg gemini "$GEMINI_API_KEY" \
-              --arg wiki_branches "$WIKI_CHECK_BRANCHES" \
+              --arg notion "$notion_api_key" \
+              --arg token "$github_token" \
+              --arg gemini "$gemini_api_key" \
+              --arg wiki_branches "$wiki_check_branches" \
               '
                 $e.ref as $ref |
                 ($e.repository.default_branch // "main") as $default |
@@ -229,8 +238,8 @@ runs:
       if: ${{ steps.sender-config.outputs.use_central == 'true' }}
       env:
         CENTRAL_SENDER_URL: ${{ steps.sender-config.outputs.central_sender_url }}
-        CENTRAL_SENDER_TIMEOUT_SECONDS: ${{ inputs.central_sender_timeout_seconds }}
-        CEF_GITHUB_TOKEN: ${{ inputs.github_token }}
+        INPUT_CENTRAL_SENDER_TIMEOUT_SECONDS: ${{ inputs.central_sender_timeout_seconds }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
         CEF_GITHUB_EVENT_NAME: ${{ github.event_name }}
         CEF_GITHUB_REPOSITORY: ${{ github.repository }}
         CEF_GITHUB_RUN_ID: ${{ github.run_id }}
@@ -246,12 +255,15 @@ runs:
       run: |
         set -euo pipefail
 
-        if [ -z "$CEF_GITHUB_TOKEN" ]; then
+        github_token="${INPUT_GITHUB_TOKEN:-${GITHUB_TOKEN:-${CEF_GITHUB_TOKEN:-}}}"
+        central_sender_timeout_seconds="${INPUT_CENTRAL_SENDER_TIMEOUT_SECONDS:-${CEF_GITHUB_TRACKER_CENTRAL_SENDER_TIMEOUT_SECONDS:-${CEF_CENTRAL_SENDER_TIMEOUT_SECONDS:-240}}}"
+
+        if [ -z "$github_token" ]; then
           echo "::error::github_token is required for central sender mode."
           exit 1
         fi
 
-        case "$CENTRAL_SENDER_TIMEOUT_SECONDS" in
+        case "$central_sender_timeout_seconds" in
           ''|*[!0-9]*)
             echo "::error::central_sender_timeout_seconds must be an integer number of seconds."
             exit 1
@@ -311,10 +323,10 @@ runs:
         http_code="$(curl --silent --show-error --location \
           --output "$response_file" \
           --write-out '%{http_code}' \
-          --max-time "$CENTRAL_SENDER_TIMEOUT_SECONDS" \
+          --max-time "$central_sender_timeout_seconds" \
           --request POST "$CENTRAL_SENDER_URL" \
           --header "content-type: application/json" \
-          --header "authorization: Bearer $CEF_GITHUB_TOKEN" \
+          --header "authorization: Bearer $github_token" \
           --header "x-github-event: $CEF_GITHUB_EVENT_NAME" \
           --header "x-github-repository: $CEF_GITHUB_REPOSITORY" \
           --header "x-github-run-id: $CEF_GITHUB_RUN_ID" \
@@ -338,6 +350,7 @@ runs:
         stream: ${{ inputs.stream }}
         event_type: GITHUB_ACTION_PR_EVENT
         event_payload: ${{ steps.payload.outputs.payload }}
+        sender_mode: legacy
 
     # Keep the job (and therefore GITHUB_TOKEN) alive long enough for CEF
     # to process the event. Without this, GITHUB_TOKEN is revoked when the
