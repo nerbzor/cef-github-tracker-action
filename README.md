@@ -6,11 +6,11 @@ Reusable GitHub Action that sends PR, review, and push events to the [CEF Projec
 
 The action has three sender paths:
 
-- Vault mode: the action delegates to `Cef-Send-Event-Action`, which publishes `github_event` directly to a Vault AgentConnection with `@cef-ai/vault-sdk`.
+- Vault mode: the action delegates to `Cef-Send-Event-Action`, which publishes `github_event` directly to a Vault AgentConnection with `@cef-ai/vault-sdk`. In this mode the payload is the raw GitHub event JSON from `GITHUB_EVENT_PATH`, with CEF metadata/secrets added at the top level.
 - Central sender mode: the action posts the GitHub event to one CEF-owned HTTPS endpoint, and that service owns the wallet, Vault endpoints, scope, agent connection, and other shared credentials.
 - Legacy mode: the action calls `cef-ai/Cef-Send-Event-Action@main` with the wallet/workspace/stream inputs supplied by the calling workflow.
 
-With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the delegated send action can use Vault mode when Vault env is configured, or legacy mode as a fallback.
+With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the delegated send action can use Vault mode when Vault env is configured, or legacy mode as a fallback. When Vault env is detected, the delegated payload is the same raw GitHub event body that the runner receives.
 
 Inputs take precedence, but the action also reads inherited environment variables. That lets a consuming org define organization-level secrets/variables once, then map them into the job or workflow `env`.
 

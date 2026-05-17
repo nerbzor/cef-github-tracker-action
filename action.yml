@@ -65,14 +65,39 @@ runs:
           central_sender_url="${CEF_GITHUB_TRACKER_CENTRAL_SENDER_URL:-${CEF_CENTRAL_SENDER_URL:-}}"
         fi
 
+        has_vault_wallet=false
+        if [ -n "${CEF_VAULT_WALLET_KEYSTORE_B64:-}" ] ||
+          [ -n "${CEF_VAULT_WALLET_KEYSTORE_JSON:-}" ] ||
+          [ -n "${CEF_VAULT_WALLET_MNEMONIC:-}" ] ||
+          [ -n "${CEF_VAULT_WALLET_SEED_HEX:-}" ]; then
+          has_vault_wallet=true
+        elif [ -n "${WALLET_KEYSTORE_PATH:-}" ] &&
+          [ -n "${WALLET_KEYSTORE_PASSWORD:-${CEF_VAULT_WALLET_KEYSTORE_PASSWORD:-}}" ]; then
+          has_vault_wallet=true
+        fi
+
+        has_vault_config=false
+        if [ -n "${CEF_VAULT_URL:-${VAULT_URL:-}}" ] ||
+          [ -n "${CEF_AGENT_ID:-${CEF_VAULT_AGENT_ID:-${AGENT_ID:-}}}" ] ||
+          [ -n "${CEF_AGENT_ALIAS:-${CEF_VAULT_AGENT_ALIAS:-${AGENT_ALIAS:-}}}" ] ||
+          [ -n "${CEF_CUBBY_ALIAS:-${CEF_VAULT_CUBBY_ALIAS:-${CUBBY_ALIAS:-}}}" ]; then
+          has_vault_config=true
+        fi
+
         case "$mode" in
           auto)
             if [ -n "$central_sender_url" ]; then
               use_central=true
               send_action_mode=central
+              use_raw_github_event=false
             else
               use_central=false
               send_action_mode=auto
+              if [ "$has_vault_wallet" = "true" ] && [ "$has_vault_config" = "true" ]; then
+                use_raw_github_event=true
+              else
+                use_raw_github_event=false
+              fi
             fi
             ;;
           central)
@@ -82,14 +107,17 @@ runs:
             fi
             use_central=true
             send_action_mode=central
+            use_raw_github_event=false
             ;;
           vault)
             use_central=false
             send_action_mode=vault
+            use_raw_github_event=true
             ;;
           legacy)
             use_central=false
             send_action_mode=legacy
+            use_raw_github_event=false
             ;;
           *)
             echo "::error::Unsupported sender_mode '$INPUT_SENDER_MODE'. Use auto, central, vault, or legacy."
@@ -100,6 +128,7 @@ runs:
         echo "use_central=$use_central" >> "$GITHUB_OUTPUT"
         echo "central_sender_url=$central_sender_url" >> "$GITHUB_OUTPUT"
         echo "send_action_mode=$send_action_mode" >> "$GITHUB_OUTPUT"
+        echo "use_raw_github_event=$use_raw_github_event" >> "$GITHUB_OUTPUT"
 
     - id: payload
       env:
@@ -108,6 +137,7 @@ runs:
         INPUT_GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         INPUT_WIKI_CHECK_BRANCHES: ${{ inputs.wiki_check_branches }}
         USE_CENTRAL_SENDER: ${{ steps.sender-config.outputs.use_central }}
+        USE_RAW_GITHUB_EVENT: ${{ steps.sender-config.outputs.use_raw_github_event }}
       shell: bash
       run: |
         set -e
@@ -116,6 +146,32 @@ runs:
         gemini_api_key="${INPUT_GEMINI_API_KEY:-${CEF_GEMINI_API_KEY:-${GEMINI_API_KEY:-}}}"
         wiki_check_branches="${INPUT_WIKI_CHECK_BRANCHES:-${CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES:-main,master}}"
 
+        if [ "$USE_RAW_GITHUB_EVENT" = "true" ]; then
+          case "${{ github.event_name }}" in
+            pull_request|pull_request_review|push)
+              delivery_id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+              jq \
+                --arg event_type "GITHUB_ACTION_PR_EVENT" \
+                --arg notion "$notion_api_key" \
+                --arg token "$github_token" \
+                --arg gemini "$gemini_api_key" \
+                --arg wiki_branches "$wiki_check_branches" \
+                --arg delivery "$delivery_id" \
+                '. + {
+                  event_type: $event_type,
+                  notion_api_key: $notion,
+                  github_token: $token,
+                  gemini_api_key: $gemini,
+                  wiki_check_branches: $wiki_branches,
+                  delivery_id: (.delivery_id // $delivery)
+                }' "$GITHUB_EVENT_PATH" > payload.json
+              ;;
+            *)
+              echo "Unsupported event: ${{ github.event_name }}"
+              exit 1
+              ;;
+          esac
+        else
         case "${{ github.event_name }}" in
           pull_request)
             jq -n \
@@ -233,6 +289,7 @@ runs:
             exit 1
             ;;
         esac
+        fi
 
         if [ "$USE_CENTRAL_SENDER" = "true" ]; then
           jq 'del(.notion_api_key, .github_token, .gemini_api_key)' payload.json > payload-output.json
