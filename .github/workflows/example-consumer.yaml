@@ -1,6 +1,9 @@
 # Example: how a repo would use the published action.
 # Copy this to your repo as .github/workflows/cef-github-tracker.yaml
-# and set repository secrets: WALLET_URI, NOTION_API_KEY.
+# and set repository secrets: WALLET_URI, NOTION_API_KEY for legacy mode.
+# Central sender mode does not require per-repo CEF wallet secrets once
+# this action is released with central_sender_url defaulting to the
+# CEF-owned sender endpoint.
 #
 # If the action lives in the same org (cef-ai/cef-github-tracker-action):
 #   uses: cef-ai/cef-github-tracker-action@v1

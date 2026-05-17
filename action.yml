@@ -2,41 +2,98 @@ name: 'CEF GitHub Tracker'
 description: 'Send GitHub events (PRs, reviews, pushes) to CEF execution log tracker (Project Tazz)'
 inputs:
   wallet_uri:
-    required: true
-    description: 'CEF wallet URI for DDC authentication'
+    required: false
+    description: 'Legacy mode only: CEF wallet URI for DDC authentication'
+    default: ''
   notion_api_key:
-    required: true
-    description: 'Notion internal integration token'
+    required: false
+    description: 'Legacy mode only: Notion internal integration token'
+    default: ''
   github_token:
     required: true
     description: 'GitHub token (e.g. secrets.GITHUB_TOKEN) for API access in the payload'
   gemini_api_key:
-    required: true
-    description: 'Google Gemini API key for AI operations'
+    required: false
+    description: 'Legacy mode only: Google Gemini API key for AI operations'
+    default: ''
   agent_service:
-    required: true
-    description: 'CEF agent service ID'
+    required: false
+    description: 'Legacy mode only: CEF agent service ID'
+    default: ''
   workspace:
-    required: true
-    description: 'CEF workspace ID'
+    required: false
+    description: 'Legacy mode only: CEF workspace ID'
+    default: ''
   stream:
-    required: true
-    description: 'CEF event stream ID'
+    required: false
+    description: 'Legacy mode only: CEF event stream ID'
+    default: ''
   wiki_check_branches:
     description: 'Comma-separated branches that trigger wiki staleness checks'
     default: 'main,master'
   ddc_base_url:
-    description: 'DDC compute base URL'
+    description: 'Legacy mode only: DDC compute base URL'
     default: 'https://compute-1.devnet.ddc-dragon.com'
+  sender_mode:
+    required: false
+    description: 'auto uses the central sender when configured, otherwise legacy. Use central or legacy to force one path.'
+    default: 'auto'
+  central_sender_url:
+    required: false
+    description: 'Optional central CEF GitHub sender endpoint. Set this default in the action release to enable central mode without changing caller workflows.'
+    default: ''
+  central_sender_timeout_seconds:
+    required: false
+    description: 'Maximum time to wait for the central sender HTTP request.'
+    default: '240'
 runs:
   using: 'composite'
   steps:
+    - id: sender-config
+      env:
+        INPUT_SENDER_MODE: ${{ inputs.sender_mode }}
+        INPUT_CENTRAL_SENDER_URL: ${{ inputs.central_sender_url }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        mode="$(printf '%s' "${INPUT_SENDER_MODE:-auto}" | tr '[:upper:]' '[:lower:]')"
+        central_sender_url="${INPUT_CENTRAL_SENDER_URL:-}"
+
+        case "$mode" in
+          auto)
+            if [ -n "$central_sender_url" ]; then
+              use_central=true
+            else
+              use_central=false
+            fi
+            ;;
+          central)
+            if [ -z "$central_sender_url" ]; then
+              echo "::error::sender_mode=central requires central_sender_url or a non-empty central_sender_url default in action.yml."
+              exit 1
+            fi
+            use_central=true
+            ;;
+          legacy)
+            use_central=false
+            ;;
+          *)
+            echo "::error::Unsupported sender_mode '$INPUT_SENDER_MODE'. Use auto, central, or legacy."
+            exit 1
+            ;;
+        esac
+
+        echo "use_central=$use_central" >> "$GITHUB_OUTPUT"
+        echo "central_sender_url=$central_sender_url" >> "$GITHUB_OUTPUT"
+
     - id: payload
       env:
         NOTION_API_KEY: ${{ inputs.notion_api_key }}
         GITHUB_TOKEN: ${{ inputs.github_token }}
         GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         WIKI_CHECK_BRANCHES: ${{ inputs.wiki_check_branches }}
+        USE_CENTRAL_SENDER: ${{ steps.sender-config.outputs.use_central }}
       shell: bash
       run: |
         set -e
@@ -157,11 +214,122 @@ runs:
             exit 1
             ;;
         esac
+
+        if [ "$USE_CENTRAL_SENDER" = "true" ]; then
+          jq 'del(.notion_api_key, .github_token, .gemini_api_key)' payload.json > payload-output.json
+        else
+          cp payload.json payload-output.json
+        fi
+
         echo "payload<<EOF" >> $GITHUB_OUTPUT
-        cat payload.json >> $GITHUB_OUTPUT
+        cat payload-output.json >> $GITHUB_OUTPUT
         echo "EOF" >> $GITHUB_OUTPUT
 
+    - name: Send event via CEF central sender
+      if: ${{ steps.sender-config.outputs.use_central == 'true' }}
+      env:
+        CENTRAL_SENDER_URL: ${{ steps.sender-config.outputs.central_sender_url }}
+        CENTRAL_SENDER_TIMEOUT_SECONDS: ${{ inputs.central_sender_timeout_seconds }}
+        CEF_GITHUB_TOKEN: ${{ inputs.github_token }}
+        CEF_GITHUB_EVENT_NAME: ${{ github.event_name }}
+        CEF_GITHUB_REPOSITORY: ${{ github.repository }}
+        CEF_GITHUB_RUN_ID: ${{ github.run_id }}
+        CEF_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        CEF_GITHUB_WORKFLOW: ${{ github.workflow }}
+        CEF_GITHUB_JOB: ${{ github.job }}
+        CEF_GITHUB_REF: ${{ github.ref }}
+        CEF_GITHUB_SHA: ${{ github.sha }}
+        CEF_GITHUB_ACTOR: ${{ github.actor }}
+        CEF_GITHUB_SERVER_URL: ${{ github.server_url }}
+        CEF_GITHUB_API_URL: ${{ github.api_url }}
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        if [ -z "$CEF_GITHUB_TOKEN" ]; then
+          echo "::error::github_token is required for central sender mode."
+          exit 1
+        fi
+
+        case "$CENTRAL_SENDER_TIMEOUT_SECONDS" in
+          ''|*[!0-9]*)
+            echo "::error::central_sender_timeout_seconds must be an integer number of seconds."
+            exit 1
+            ;;
+        esac
+
+        jq 'del(.notion_api_key, .github_token, .gemini_api_key)' payload.json > central-event-payload.json
+
+        jq -n \
+          --arg source "cef-github-tracker-action" \
+          --arg type "github_event" \
+          --arg legacy_event_type "GITHUB_ACTION_PR_EVENT" \
+          --arg event_name "$CEF_GITHUB_EVENT_NAME" \
+          --arg repository "$CEF_GITHUB_REPOSITORY" \
+          --arg run_id "$CEF_GITHUB_RUN_ID" \
+          --arg run_attempt "$CEF_GITHUB_RUN_ATTEMPT" \
+          --arg workflow "$CEF_GITHUB_WORKFLOW" \
+          --arg job "$CEF_GITHUB_JOB" \
+          --arg ref "$CEF_GITHUB_REF" \
+          --arg sha "$CEF_GITHUB_SHA" \
+          --arg actor "$CEF_GITHUB_ACTOR" \
+          --arg server_url "$CEF_GITHUB_SERVER_URL" \
+          --arg api_url "$CEF_GITHUB_API_URL" \
+          --slurpfile payload central-event-payload.json \
+          --slurpfile raw_event "$GITHUB_EVENT_PATH" \
+          '{
+            source: $source,
+            type: $type,
+            event_type: $type,
+            legacy_event_type: $legacy_event_type,
+            target: {
+              repository: $repository,
+              ref: $ref,
+              sha: $sha
+            },
+            context: {
+              source: $source,
+              github: {
+                event_name: $event_name,
+                repository: $repository,
+                run_id: $run_id,
+                run_attempt: $run_attempt,
+                workflow: $workflow,
+                job: $job,
+                ref: $ref,
+                sha: $sha,
+                actor: $actor,
+                server_url: $server_url,
+                api_url: $api_url
+              }
+            },
+            payload: $payload[0],
+            raw_event: $raw_event[0]
+          }' > central-sender-request.json
+
+        response_file="$(mktemp)"
+        http_code="$(curl --silent --show-error --location \
+          --output "$response_file" \
+          --write-out '%{http_code}' \
+          --max-time "$CENTRAL_SENDER_TIMEOUT_SECONDS" \
+          --request POST "$CENTRAL_SENDER_URL" \
+          --header "content-type: application/json" \
+          --header "authorization: Bearer $CEF_GITHUB_TOKEN" \
+          --header "x-github-event: $CEF_GITHUB_EVENT_NAME" \
+          --header "x-github-repository: $CEF_GITHUB_REPOSITORY" \
+          --header "x-github-run-id: $CEF_GITHUB_RUN_ID" \
+          --data-binary @central-sender-request.json)"
+
+        if [ "$http_code" -lt 200 ] || [ "$http_code" -gt 299 ]; then
+          echo "::error::CEF central sender returned HTTP $http_code."
+          cat "$response_file"
+          exit 1
+        fi
+
+        echo "CEF central sender accepted GitHub event (HTTP $http_code)."
+
     - uses: cef-ai/Cef-Send-Event-Action@main
+      if: ${{ steps.sender-config.outputs.use_central != 'true' }}
       with:
         wallet_uri: ${{ inputs.wallet_uri }}
         ddc_base_url: ${{ inputs.ddc_base_url }}

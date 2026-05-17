@@ -4,6 +4,13 @@ Reusable GitHub Action that sends PR, review, and push events to the [CEF Projec
 
 ## Usage
 
+The action has two sender paths:
+
+- Central sender mode: this is the preferred path for deployed workflows. The action posts the GitHub event to one CEF-owned HTTPS endpoint, and that service owns the wallet, Vault endpoints, scope, agent connection, and other shared credentials.
+- Legacy mode: the action calls `cef-ai/Cef-Send-Event-Action@main` with the wallet/workspace/stream inputs supplied by the calling workflow.
+
+With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the action keeps using the legacy sender. To switch deployed workflows without editing their YAML, release this action with the `central_sender_url` input default set to the central sender endpoint.
+
 Create `.github/workflows/cef-github-tracker.yaml` in your repo:
 
 ```yaml
@@ -34,7 +41,21 @@ jobs:
           # ddc_base_url defaults to https://compute-1.devnet.ddc-dragon.com
 ```
 
+## Central sender rollout
+
+To move existing repositories without changing their workflow YAML:
+
+1. Deploy the CEF central sender service with the wallet keystore/passphrase, Vault/GAR/Marketplace URLs, scope, and agent alias configured as service-side secrets.
+2. Set the `central_sender_url` default in `action.yml` to that HTTPS endpoint.
+3. Release this action under the tag already used by deployed workflows, such as `v1`.
+
+The central sender receives the event payload plus GitHub run metadata. The action sends the caller's `github_token` only as the HTTP bearer token so the central service can validate the repository/run against GitHub before signing and publishing to CEF. The token is removed from the JSON payload sent to the central endpoint.
+
 ## Required secrets
+
+Central sender mode does not require every repository to define CEF wallet secrets. The wallet and CEF endpoint credentials belong in the central sender service.
+
+Legacy mode still needs these caller workflow secrets:
 
 | Secret | Description |
 |--------|-------------|
@@ -47,14 +68,18 @@ jobs:
 
 | Input | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `wallet_uri` | Yes | — | CEF wallet URI |
-| `notion_api_key` | Yes | — | Notion API key |
+| `wallet_uri` | Legacy only | — | CEF wallet URI |
+| `notion_api_key` | Legacy only | — | Notion API key |
 | `github_token` | Yes | — | e.g. `${{ secrets.GITHUB_TOKEN }}` |
-| `agent_service` | Yes | — | CEF agent service ID |
-| `workspace` | Yes | — | CEF workspace ID |
-| `stream` | Yes | — | CEF event stream ID |
+| `gemini_api_key` | Legacy only | — | Google Gemini API key |
+| `agent_service` | Legacy only | — | CEF agent service ID |
+| `workspace` | Legacy only | — | CEF workspace ID |
+| `stream` | Legacy only | — | CEF event stream ID |
 | `wiki_check_branches` | No | `main,master` | Branches that trigger wiki staleness checks |
-| `ddc_base_url` | No | `https://compute-1.devnet.ddc-dragon.com` | DDC compute base URL |
+| `ddc_base_url` | Legacy only | `https://compute-1.devnet.ddc-dragon.com` | DDC compute base URL |
+| `sender_mode` | No | `auto` | `auto`, `central`, or `legacy` |
+| `central_sender_url` | No | — | HTTPS endpoint for the CEF central sender. Set the action default to enable central mode without changing caller workflows. |
+| `central_sender_timeout_seconds` | No | `240` | Max wait for the central sender request |
 
 ## Pinning a version
 
