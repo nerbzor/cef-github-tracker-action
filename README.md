@@ -4,12 +4,13 @@ Reusable GitHub Action that sends PR, review, and push events to the [CEF Projec
 
 ## Usage
 
-The action has two sender paths:
+The action has three sender paths:
 
-- Central sender mode: this is the preferred path for deployed workflows. The action posts the GitHub event to one CEF-owned HTTPS endpoint, and that service owns the wallet, Vault endpoints, scope, agent connection, and other shared credentials.
+- Vault mode: the action delegates to `Cef-Send-Event-Action`, which publishes `github_event` directly to a Vault AgentConnection with `@cef-ai/vault-sdk`.
+- Central sender mode: the action posts the GitHub event to one CEF-owned HTTPS endpoint, and that service owns the wallet, Vault endpoints, scope, agent connection, and other shared credentials.
 - Legacy mode: the action calls `cef-ai/Cef-Send-Event-Action@main` with the wallet/workspace/stream inputs supplied by the calling workflow.
 
-With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the action keeps using the legacy sender. To switch deployed workflows without editing their YAML, release this action with the `central_sender_url` input default set to the central sender endpoint.
+With the default `sender_mode: auto`, central mode is used when `central_sender_url` has a value. Otherwise the delegated send action can use Vault mode when Vault env is configured, or legacy mode as a fallback.
 
 Inputs take precedence, but the action also reads inherited environment variables. That lets a consuming org define organization-level secrets/variables once, then map them into the job or workflow `env`.
 
@@ -70,6 +71,21 @@ jobs:
 
 The action also accepts `CEF_*` aliases for secrets: `CEF_WALLET_URI`, `CEF_NOTION_API_KEY`, `CEF_GEMINI_API_KEY`, and `CEF_GITHUB_TOKEN`.
 
+For Vault AgentConnection publishing, map these org-level values:
+
+```yaml
+env:
+  CEF_GITHUB_TRACKER_SENDER_MODE: vault
+  CEF_VAULT_URL: ${{ vars.CEF_VAULT_URL }}
+  CEF_GAR_URL: ${{ vars.CEF_GAR_URL }}
+  CEF_MARKETPLACE_URL: ${{ vars.CEF_MARKETPLACE_URL }}
+  CEF_S3_GATEWAY_AUTH_INFO_URL: ${{ vars.CEF_S3_GATEWAY_AUTH_INFO_URL }}
+  CEF_VAULT_SCOPE: ${{ vars.CEF_VAULT_SCOPE }}
+  CEF_VAULT_AGENT_ID: ${{ vars.CEF_VAULT_AGENT_ID }}
+  CEF_VAULT_WALLET_KEYSTORE_B64: ${{ secrets.CEF_VAULT_WALLET_KEYSTORE_B64 }}
+  CEF_VAULT_WALLET_KEYSTORE_PASSWORD: ${{ secrets.CEF_VAULT_WALLET_KEYSTORE_PASSWORD }}
+```
+
 ## Central sender rollout
 
 To move existing repositories without changing their workflow YAML:
@@ -106,7 +122,7 @@ Legacy mode still needs these caller workflow secrets:
 | `stream` | Legacy only | — | CEF event stream ID |
 | `wiki_check_branches` | No | `main,master` | Branches that trigger wiki staleness checks |
 | `ddc_base_url` | Legacy only | — | DDC compute base URL |
-| `sender_mode` | No | `auto` | `auto`, `central`, or `legacy` |
+| `sender_mode` | No | `auto` | `auto`, `central`, `vault`, or `legacy` |
 | `central_sender_url` | No | — | HTTPS endpoint for the CEF central sender. Set the action default to enable central mode without changing caller workflows. |
 | `central_sender_timeout_seconds` | No | `240` | Max wait for the central sender request |
 
@@ -119,9 +135,18 @@ Legacy mode still needs these caller workflow secrets:
 | `GEMINI_API_KEY` or `CEF_GEMINI_API_KEY` | Gemini token included in legacy payloads |
 | `GITHUB_TOKEN` or `CEF_GITHUB_TOKEN` | GitHub token if not passed as `github_token` |
 | `CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES` | Default wiki-check branches |
-| `CEF_GITHUB_TRACKER_SENDER_MODE` | `auto`, `central`, or `legacy` |
+| `CEF_GITHUB_TRACKER_SENDER_MODE` | `auto`, `central`, `vault`, or `legacy` |
 | `CEF_GITHUB_TRACKER_CENTRAL_SENDER_URL` | Central sender endpoint |
 | `CEF_GITHUB_TRACKER_CENTRAL_SENDER_TIMEOUT_SECONDS` | Central sender timeout |
+| `CEF_VAULT_URL` | Vault API URL, consumed by delegated send action |
+| `CEF_MARKETPLACE_URL` | Agent Marketplace URL, consumed by delegated send action |
+| `CEF_S3_GATEWAY_AUTH_INFO_URL` | S3 Gateway auth/info URL, consumed by delegated send action |
+| `CEF_SCOPE` or `CEF_VAULT_SCOPE` | Vault scope |
+| `CEF_AGENT_ID` or `CEF_VAULT_AGENT_ID` | Full AgentConnection target id |
+| `CEF_AGENT_ALIAS` or `CEF_VAULT_AGENT_ALIAS` | Agent alias when target id is omitted |
+| `CEF_CUBBY_ALIAS` or `CEF_VAULT_CUBBY_ALIAS` | Cubby alias when target id is omitted |
+| `CEF_VAULT_WALLET_KEYSTORE_B64` | Base64-encoded Vault wallet keystore JSON |
+| `CEF_VAULT_WALLET_KEYSTORE_PASSWORD` | Vault wallet keystore password |
 
 ## Pinning a version
 

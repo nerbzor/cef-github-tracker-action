@@ -37,7 +37,7 @@ inputs:
     default: ''
   sender_mode:
     required: false
-    description: 'auto uses the central sender when configured, otherwise legacy. Use central or legacy to force one path.'
+    description: 'auto uses central or Vault when configured, otherwise legacy. Use central, vault, or legacy to force one path.'
     default: 'auto'
   central_sender_url:
     required: false
@@ -69,8 +69,10 @@ runs:
           auto)
             if [ -n "$central_sender_url" ]; then
               use_central=true
+              send_action_mode=central
             else
               use_central=false
+              send_action_mode=auto
             fi
             ;;
           central)
@@ -79,18 +81,25 @@ runs:
               exit 1
             fi
             use_central=true
+            send_action_mode=central
+            ;;
+          vault)
+            use_central=false
+            send_action_mode=vault
             ;;
           legacy)
             use_central=false
+            send_action_mode=legacy
             ;;
           *)
-            echo "::error::Unsupported sender_mode '$INPUT_SENDER_MODE'. Use auto, central, or legacy."
+            echo "::error::Unsupported sender_mode '$INPUT_SENDER_MODE'. Use auto, central, vault, or legacy."
             exit 1
             ;;
         esac
 
         echo "use_central=$use_central" >> "$GITHUB_OUTPUT"
         echo "central_sender_url=$central_sender_url" >> "$GITHUB_OUTPUT"
+        echo "send_action_mode=$send_action_mode" >> "$GITHUB_OUTPUT"
 
     - id: payload
       env:
@@ -351,7 +360,7 @@ runs:
         stream: ${{ inputs.stream }}
         event_type: GITHUB_ACTION_PR_EVENT
         event_payload: ${{ steps.payload.outputs.payload }}
-        sender_mode: legacy
+        sender_mode: ${{ steps.sender-config.outputs.send_action_mode }}
 
     # Keep the job (and therefore GITHUB_TOKEN) alive long enough for CEF
     # to process the event. Without this, GITHUB_TOKEN is revoked when the
