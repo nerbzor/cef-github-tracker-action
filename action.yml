@@ -1,427 +1,81 @@
-name: 'CEF GitHub Tracker'
-description: 'Send GitHub events (PRs, reviews, pushes) to CEF execution log tracker (Project Tazz)'
+name: "CEF GitHub Tracker"
+description: "Send GitHub PR, review, and push events to the CEF Vault GitHub agent"
+
 inputs:
-  wallet_uri:
-    required: false
-    description: 'Legacy mode only: CEF wallet URI for DDC authentication'
-    default: ''
   notion_api_key:
     required: false
-    description: 'Legacy mode only: Notion internal integration token'
-    default: ''
+    description: "Optional Notion token to include in the Vault payload"
+    default: ""
   github_token:
     required: false
-    description: 'GitHub token (e.g. secrets.GITHUB_TOKEN) for API access in the payload'
-    default: ''
+    description: "GitHub token for agent-side GitHub API enrichment"
+    default: ""
   gemini_api_key:
     required: false
-    description: 'Legacy mode only: Google Gemini API key for AI operations'
-    default: ''
-  agent_service:
-    required: false
-    description: 'Legacy mode only: CEF agent service ID'
-    default: ''
-  workspace:
-    required: false
-    description: 'Legacy mode only: CEF workspace ID'
-    default: ''
-  stream:
-    required: false
-    description: 'Legacy mode only: CEF event stream ID'
-    default: ''
+    description: "Optional Gemini API key to include in the Vault payload"
+    default: ""
   wiki_check_branches:
-    description: 'Comma-separated branches that trigger wiki staleness checks'
-    default: ''
-  ddc_base_url:
-    description: 'Legacy mode only: DDC compute base URL'
-    default: ''
-  sender_mode:
     required: false
-    description: 'auto uses central or Vault when configured, otherwise legacy. Use central, vault, or legacy to force one path.'
-    default: 'auto'
-  central_sender_url:
-    required: false
-    description: 'Optional central CEF GitHub sender endpoint. Set this default in the action release to enable central mode without changing caller workflows.'
-    default: ''
-  central_sender_timeout_seconds:
-    required: false
-    description: 'Maximum time to wait for the central sender HTTP request.'
-    default: ''
+    description: "Comma-separated branches that trigger wiki staleness checks"
+    default: "main,master"
+
 runs:
-  using: 'composite'
+  using: "composite"
   steps:
-    - id: sender-config
-      env:
-        INPUT_SENDER_MODE: ${{ inputs.sender_mode }}
-        INPUT_CENTRAL_SENDER_URL: ${{ inputs.central_sender_url }}
-      shell: bash
-      run: |
-        set -euo pipefail
-
-        mode="${INPUT_SENDER_MODE:-${CEF_GITHUB_TRACKER_SENDER_MODE:-${CEF_SENDER_MODE:-auto}}}"
-        mode="$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
-        central_sender_url="${INPUT_CENTRAL_SENDER_URL:-}"
-        if [ -z "$central_sender_url" ]; then
-          central_sender_url="${CEF_GITHUB_TRACKER_CENTRAL_SENDER_URL:-${CEF_CENTRAL_SENDER_URL:-}}"
-        fi
-
-        has_vault_wallet=false
-        if [ -n "${CEF_VAULT_WALLET_KEYSTORE_B64:-}" ] ||
-          [ -n "${CEF_VAULT_WALLET_KEYSTORE_JSON:-}" ] ||
-          [ -n "${CEF_VAULT_WALLET_MNEMONIC:-}" ] ||
-          [ -n "${CEF_VAULT_WALLET_SEED_HEX:-}" ]; then
-          has_vault_wallet=true
-        elif [ -n "${WALLET_KEYSTORE_PATH:-}" ] &&
-          [ -n "${WALLET_KEYSTORE_PASSWORD:-${CEF_VAULT_WALLET_KEYSTORE_PASSWORD:-}}" ]; then
-          has_vault_wallet=true
-        fi
-
-        has_vault_config=false
-        if [ -n "${CEF_VAULT_URL:-${VAULT_URL:-}}" ] ||
-          [ -n "${CEF_AGENT_ID:-${CEF_VAULT_AGENT_ID:-${AGENT_ID:-}}}" ] ||
-          [ -n "${CEF_AGENT_ALIAS:-${CEF_VAULT_AGENT_ALIAS:-${AGENT_ALIAS:-}}}" ] ||
-          [ -n "${CEF_CUBBY_ALIAS:-${CEF_VAULT_CUBBY_ALIAS:-${CUBBY_ALIAS:-}}}" ]; then
-          has_vault_config=true
-        fi
-
-        case "$mode" in
-          auto)
-            if [ -n "$central_sender_url" ]; then
-              use_central=true
-              send_action_mode=central
-              use_raw_github_event=false
-            else
-              use_central=false
-              send_action_mode=auto
-              if [ "$has_vault_wallet" = "true" ] && [ "$has_vault_config" = "true" ]; then
-                use_raw_github_event=true
-              else
-                use_raw_github_event=false
-              fi
-            fi
-            ;;
-          central)
-            if [ -z "$central_sender_url" ]; then
-              echo "::error::sender_mode=central requires central_sender_url or a non-empty central_sender_url default in action.yml."
-              exit 1
-            fi
-            use_central=true
-            send_action_mode=central
-            use_raw_github_event=false
-            ;;
-          vault)
-            use_central=false
-            send_action_mode=vault
-            use_raw_github_event=true
-            ;;
-          legacy)
-            use_central=false
-            send_action_mode=legacy
-            use_raw_github_event=false
-            ;;
-          *)
-            echo "::error::Unsupported sender_mode '$INPUT_SENDER_MODE'. Use auto, central, vault, or legacy."
-            exit 1
-            ;;
-        esac
-
-        echo "use_central=$use_central" >> "$GITHUB_OUTPUT"
-        echo "central_sender_url=$central_sender_url" >> "$GITHUB_OUTPUT"
-        echo "send_action_mode=$send_action_mode" >> "$GITHUB_OUTPUT"
-        echo "use_raw_github_event=$use_raw_github_event" >> "$GITHUB_OUTPUT"
-
     - id: payload
       env:
         INPUT_NOTION_API_KEY: ${{ inputs.notion_api_key }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
         INPUT_GEMINI_API_KEY: ${{ inputs.gemini_api_key }}
         INPUT_WIKI_CHECK_BRANCHES: ${{ inputs.wiki_check_branches }}
-        USE_CENTRAL_SENDER: ${{ steps.sender-config.outputs.use_central }}
-        USE_RAW_GITHUB_EVENT: ${{ steps.sender-config.outputs.use_raw_github_event }}
-      shell: bash
-      run: |
-        set -e
-        notion_api_key="${INPUT_NOTION_API_KEY:-${CEF_NOTION_API_KEY:-${NOTION_API_KEY:-}}}"
-        github_token="${INPUT_GITHUB_TOKEN:-${GITHUB_TOKEN:-${CEF_GITHUB_TOKEN:-}}}"
-        gemini_api_key="${INPUT_GEMINI_API_KEY:-${CEF_GEMINI_API_KEY:-${GEMINI_API_KEY:-}}}"
-        wiki_check_branches="${INPUT_WIKI_CHECK_BRANCHES:-${CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES:-main,master}}"
-
-        if [ "$USE_RAW_GITHUB_EVENT" = "true" ]; then
-          case "${{ github.event_name }}" in
-            pull_request|pull_request_review|push)
-              delivery_id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
-              jq \
-                --arg event_type "GITHUB_ACTION_PR_EVENT" \
-                --arg notion "$notion_api_key" \
-                --arg token "$github_token" \
-                --arg gemini "$gemini_api_key" \
-                --arg wiki_branches "$wiki_check_branches" \
-                --arg delivery "$delivery_id" \
-                '. + {
-                  event_type: $event_type,
-                  notion_api_key: $notion,
-                  github_token: $token,
-                  gemini_api_key: $gemini,
-                  wiki_check_branches: $wiki_branches,
-                  delivery_id: (.delivery_id // $delivery)
-                }' "$GITHUB_EVENT_PATH" > payload.json
-              ;;
-            *)
-              echo "Unsupported event: ${{ github.event_name }}"
-              exit 1
-              ;;
-          esac
-        else
-        case "${{ github.event_name }}" in
-          pull_request)
-            jq -n \
-              --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$notion_api_key" \
-              --arg token "$github_token" \
-              --arg gemini "$gemini_api_key" \
-              --arg wiki_branches "$wiki_check_branches" \
-              '{
-                event_type: "GITHUB_ACTION_PR_EVENT",
-                action: $e.action,
-                merged: ($e.pull_request.merged // false),
-                pr_number: $e.number,
-                pr_title: $e.pull_request.title,
-                pr_url: $e.pull_request.html_url,
-                pr_body: ($e.pull_request.body // ""),
-                repo: $e.repository.full_name,
-                author: $e.pull_request.user.login,
-                merged_by: ($e.pull_request.merged_by.login // null),
-                merged_at: ($e.pull_request.merged_at // null),
-                base_branch: ($e.pull_request.base.ref // null),
-                branch: ($e.pull_request.head.ref // null),
-                before: ($e.before // null),
-                after: ($e.after // null),
-                timestamp: ($e.pull_request.updated_at // $e.pull_request.created_at // ""),
-                notion_api_key: $notion,
-                github_token: $token,
-                gemini_api_key: $gemini,
-                wiki_check_branches: $wiki_branches
-              }' > payload.json
-            ;;
-          pull_request_review)
-            jq -n \
-              --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$notion_api_key" \
-              --arg token "$github_token" \
-              --arg gemini "$gemini_api_key" \
-              --arg wiki_branches "$wiki_check_branches" \
-              '{
-                event_type: "GITHUB_ACTION_PR_EVENT",
-                action: (
-                  if $e.review.state == "approved" then "review_approved"
-                  elif $e.review.state == "changes_requested" then "review_changes_requested"
-                  else "review_commented"
-                  end
-                ),
-                merged: false,
-                pr_number: $e.pull_request.number,
-                pr_title: $e.pull_request.title,
-                pr_url: $e.pull_request.html_url,
-                pr_body: ($e.pull_request.body // ""),
-                repo: $e.repository.full_name,
-                author: $e.pull_request.user.login,
-                reviewer: $e.review.user.login,
-                merged_by: null,
-                merged_at: null,
-                base_branch: ($e.pull_request.base.ref // null),
-                branch: ($e.pull_request.head.ref // null),
-                before: null,
-                after: null,
-                timestamp: ($e.review.submitted_at // ""),
-                notion_api_key: $notion,
-                github_token: $token,
-                gemini_api_key: $gemini,
-                wiki_check_branches: $wiki_branches
-              }' > payload.json
-            ;;
-          push)
-            jq -n \
-              --argjson e "$(cat $GITHUB_EVENT_PATH)" \
-              --arg notion "$notion_api_key" \
-              --arg token "$github_token" \
-              --arg gemini "$gemini_api_key" \
-              --arg wiki_branches "$wiki_check_branches" \
-              '
-                $e.ref as $ref |
-                ($e.repository.default_branch // "main") as $default |
-                (if $ref == ("refs/heads/" + $default) then $default else ($ref | split("refs/heads/")[1]) end) as $branch |
-                ($e.commits | length) as $n |
-                ($e.commits[0].message // "") as $first_msg |
-                ($e.after // "") as $after |
-                (if $n == 0 then true
-                  elif ($ref == ("refs/heads/" + $default)) and ($n == 1) and ($first_msg | test("^Merge "; "i")) then true
-                  else false end) as $skip_log |
-                {
-                  event_type: "GITHUB_ACTION_PR_EVENT",
-                  action: "branch_push",
-                  merged: false,
-                  is_branch_push: true,
-                  branch: $branch,
-                  head_sha: $after,
-                  commit_messages: [$e.commits[].message],
-                  repo: $e.repository.full_name,
-                  author: ($e.pusher.login // $e.commits[0].author.username // "unknown"),
-                  pr_number: 0,
-                  pr_title: ("Branch: " + $branch),
-                  pr_url: ("https://github.com/" + $e.repository.full_name + "/commit/" + $after),
-                  pr_body: "",
-                  merged_by: null,
-                  merged_at: null,
-                  base_branch: null,
-                  before: $e.before,
-                  after: $after,
-                  timestamp: ($e.head_commit.timestamp // $e.repository.updated_at // ""),
-                  notion_api_key: $notion,
-                  github_token: $token,
-                  gemini_api_key: $gemini,
-                  skip_log: $skip_log,
-                  wiki_check_branches: $wiki_branches
-                }
-              ' > payload.json
-            ;;
-          *)
-            echo "Unsupported event: ${{ github.event_name }}"
-            exit 1
-            ;;
-        esac
-        fi
-
-        if [ "$USE_CENTRAL_SENDER" = "true" ]; then
-          jq 'del(.notion_api_key, .github_token, .gemini_api_key)' payload.json > payload-output.json
-        else
-          cp payload.json payload-output.json
-        fi
-
-        echo "payload<<EOF" >> $GITHUB_OUTPUT
-        cat payload-output.json >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
-
-    - name: Send event via CEF central sender
-      if: ${{ steps.sender-config.outputs.use_central == 'true' }}
-      env:
-        CENTRAL_SENDER_URL: ${{ steps.sender-config.outputs.central_sender_url }}
-        INPUT_CENTRAL_SENDER_TIMEOUT_SECONDS: ${{ inputs.central_sender_timeout_seconds }}
-        INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
-        CEF_GITHUB_EVENT_NAME: ${{ github.event_name }}
-        CEF_GITHUB_REPOSITORY: ${{ github.repository }}
-        CEF_GITHUB_RUN_ID: ${{ github.run_id }}
-        CEF_GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-        CEF_GITHUB_WORKFLOW: ${{ github.workflow }}
-        CEF_GITHUB_JOB: ${{ github.job }}
-        CEF_GITHUB_REF: ${{ github.ref }}
-        CEF_GITHUB_SHA: ${{ github.sha }}
-        CEF_GITHUB_ACTOR: ${{ github.actor }}
-        CEF_GITHUB_SERVER_URL: ${{ github.server_url }}
-        CEF_GITHUB_API_URL: ${{ github.api_url }}
       shell: bash
       run: |
         set -euo pipefail
 
-        github_token="${INPUT_GITHUB_TOKEN:-${GITHUB_TOKEN:-${CEF_GITHUB_TOKEN:-}}}"
-        central_sender_timeout_seconds="${INPUT_CENTRAL_SENDER_TIMEOUT_SECONDS:-${CEF_GITHUB_TRACKER_CENTRAL_SENDER_TIMEOUT_SECONDS:-${CEF_CENTRAL_SENDER_TIMEOUT_SECONDS:-240}}}"
-
-        if [ -z "$github_token" ]; then
-          echo "::error::github_token is required for central sender mode."
-          exit 1
-        fi
-
-        case "$central_sender_timeout_seconds" in
-          ''|*[!0-9]*)
-            echo "::error::central_sender_timeout_seconds must be an integer number of seconds."
+        case "${{ github.event_name }}" in
+          pull_request|pull_request_review|push)
+            ;;
+          *)
+            echo "::error::Unsupported event: ${{ github.event_name }}"
             exit 1
             ;;
         esac
 
-        jq 'del(.notion_api_key, .github_token, .gemini_api_key)' payload.json > central-event-payload.json
+        notion_api_key="${INPUT_NOTION_API_KEY:-${CEF_NOTION_API_KEY:-${NOTION_API_KEY:-}}}"
+        github_token="${INPUT_GITHUB_TOKEN:-${GITHUB_TOKEN:-${CEF_GITHUB_TOKEN:-}}}"
+        gemini_api_key="${INPUT_GEMINI_API_KEY:-${CEF_GEMINI_API_KEY:-${GEMINI_API_KEY:-}}}"
+        wiki_check_branches="${INPUT_WIKI_CHECK_BRANCHES:-${CEF_GITHUB_TRACKER_WIKI_CHECK_BRANCHES:-main,master}}"
+        delivery_id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 
-        jq -n \
-          --arg source "cef-github-tracker-action" \
-          --arg type "github_event" \
-          --arg legacy_event_type "GITHUB_ACTION_PR_EVENT" \
-          --arg event_name "$CEF_GITHUB_EVENT_NAME" \
-          --arg repository "$CEF_GITHUB_REPOSITORY" \
-          --arg run_id "$CEF_GITHUB_RUN_ID" \
-          --arg run_attempt "$CEF_GITHUB_RUN_ATTEMPT" \
-          --arg workflow "$CEF_GITHUB_WORKFLOW" \
-          --arg job "$CEF_GITHUB_JOB" \
-          --arg ref "$CEF_GITHUB_REF" \
-          --arg sha "$CEF_GITHUB_SHA" \
-          --arg actor "$CEF_GITHUB_ACTOR" \
-          --arg server_url "$CEF_GITHUB_SERVER_URL" \
-          --arg api_url "$CEF_GITHUB_API_URL" \
-          --slurpfile payload central-event-payload.json \
-          --slurpfile raw_event "$GITHUB_EVENT_PATH" \
-          '{
-            source: $source,
-            type: $type,
-            event_type: $type,
-            legacy_event_type: $legacy_event_type,
-            target: {
-              repository: $repository,
-              ref: $ref,
-              sha: $sha
-            },
-            context: {
-              source: $source,
-              github: {
-                event_name: $event_name,
-                repository: $repository,
-                run_id: $run_id,
-                run_attempt: $run_attempt,
-                workflow: $workflow,
-                job: $job,
-                ref: $ref,
-                sha: $sha,
-                actor: $actor,
-                server_url: $server_url,
-                api_url: $api_url
-              }
-            },
-            payload: $payload[0],
-            raw_event: $raw_event[0]
-          }' > central-sender-request.json
+        jq \
+          --arg event_type "GITHUB_ACTION_PR_EVENT" \
+          --arg github_event_name "${{ github.event_name }}" \
+          --arg notion "$notion_api_key" \
+          --arg token "$github_token" \
+          --arg gemini "$gemini_api_key" \
+          --arg wiki_branches "$wiki_check_branches" \
+          --arg delivery "$delivery_id" \
+          '. + {
+            event_type: $event_type,
+            github_event_name: $github_event_name,
+            notion_api_key: $notion,
+            github_token: $token,
+            gemini_api_key: $gemini,
+            wiki_check_branches: $wiki_branches,
+            delivery_id: (.delivery_id // $delivery)
+          }' "$GITHUB_EVENT_PATH" > payload.json
 
-        response_file="$(mktemp)"
-        http_code="$(curl --silent --show-error --location \
-          --output "$response_file" \
-          --write-out '%{http_code}' \
-          --max-time "$central_sender_timeout_seconds" \
-          --request POST "$CENTRAL_SENDER_URL" \
-          --header "content-type: application/json" \
-          --header "authorization: Bearer $github_token" \
-          --header "x-github-event: $CEF_GITHUB_EVENT_NAME" \
-          --header "x-github-repository: $CEF_GITHUB_REPOSITORY" \
-          --header "x-github-run-id: $CEF_GITHUB_RUN_ID" \
-          --data-binary @central-sender-request.json)"
-
-        if [ "$http_code" -lt 200 ] || [ "$http_code" -gt 299 ]; then
-          echo "::error::CEF central sender returned HTTP $http_code."
-          cat "$response_file"
-          exit 1
-        fi
-
-        echo "CEF central sender accepted GitHub event (HTTP $http_code)."
+        echo "payload<<EOF" >> "$GITHUB_OUTPUT"
+        cat payload.json >> "$GITHUB_OUTPUT"
+        echo "EOF" >> "$GITHUB_OUTPUT"
 
     - uses: cef-ai/Cef-Send-Event-Action@awei/central-sender-mode
-      if: ${{ steps.sender-config.outputs.use_central != 'true' }}
       with:
-        wallet_uri: ${{ inputs.wallet_uri }}
-        ddc_base_url: ${{ inputs.ddc_base_url }}
-        agent_service: ${{ inputs.agent_service }}
-        workspace: ${{ inputs.workspace }}
-        stream: ${{ inputs.stream }}
         event_type: GITHUB_ACTION_PR_EVENT
         event_payload: ${{ steps.payload.outputs.payload }}
-        sender_mode: ${{ steps.sender-config.outputs.send_action_mode }}
 
-    # Keep the job (and therefore GITHUB_TOKEN) alive long enough for CEF
-    # to process the event. Without this, GITHUB_TOKEN is revoked when the
-    # job ends — often before CEF's fetch-code task pulls PR data.
+    # Keep the job (and therefore GITHUB_TOKEN) alive long enough for the
+    # agent to enrich the event before GitHub revokes the token.
     - name: Keep GITHUB_TOKEN alive for CEF processing
       shell: bash
       run: sleep 30
