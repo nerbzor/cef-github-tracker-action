@@ -1,6 +1,9 @@
 # Example: how a repo would use the published action.
 # Copy this to your repo as .github/workflows/cef-github-tracker.yaml
-# and set repository secrets: WALLET_URI, NOTION_API_KEY.
+# and set repository secrets: WALLET_URI, NOTION_API_KEY for legacy mode.
+# Central sender mode does not require per-repo CEF wallet secrets once
+# this action is released with central_sender_url defaulting to the
+# CEF-owned sender endpoint.
 #
 # If the action lives in the same org (cef-ai/cef-github-tracker-action):
 #   uses: cef-ai/cef-github-tracker-action@v1
@@ -19,13 +22,19 @@ on:
 jobs:
   send:
     runs-on: ubuntu-latest
+    env:
+      # These can come from organization-level secrets/variables granted
+      # to this repository.
+      WALLET_URI: ${{ secrets.WALLET_URI }}
+      NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CEF_DDC_BASE_URL: ${{ vars.CEF_DDC_BASE_URL }}
+      CEF_GAR_URL: ${{ vars.CEF_GAR_URL }}
+      CEF_AGENT_SERVICE: ${{ vars.CEF_AGENT_SERVICE }}
+      CEF_WORKSPACE: ${{ vars.CEF_WORKSPACE }}
+      CEF_STREAM: ${{ vars.CEF_STREAM }}
     steps:
       - uses: cef-ai/cef-github-tracker-action@v1
         with:
-          wallet_uri: ${{ secrets.WALLET_URI }}
-          notion_api_key: ${{ secrets.NOTION_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          agent_service: '0x2bc3e8a0d6b12e660f519c74697f0929b9b815afc51544bdef08535a5d1c2d4f'
-          workspace: '2199'
-          stream: 'stream-fd9b5419'
           wiki_check_branches: 'main,master'
